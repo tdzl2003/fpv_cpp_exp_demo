@@ -17,6 +17,7 @@ self.MonacoEnvironment = {
 const storageKey = "fpv_cpp_user_code";
 
 const defaultCode = `#include <cmath>
+#include <iomanip>
 
 double t = 0.0;
 double x = 0.0;
@@ -39,11 +40,19 @@ void tick(double dt) {
 
 void draw() {
   setCamera(x, y);
-  clearBackground();
+  drawBackground();
   drawVector(x, y, std::cos(angle) * 1.4, std::sin(angle) * 1.4);
   drawDrone(x, y, angle);
+  cout << "default example" << std::endl;
+  cout << "t: " << std::fixed << std::setprecision(2) << t << " s" << std::endl;
 }
 `;
+
+type Example = {
+  id: string;
+  title: string;
+  code: string;
+};
 
 type BuildResult = {
   buildId: string;
@@ -74,12 +83,18 @@ function isTextEntryTarget(target: EventTarget | null) {
   return target instanceof HTMLElement && target.isContentEditable;
 }
 
+function migrateStoredCode(value: string) {
+  return value.replaceAll("clearBackground()", "drawBackground()");
+}
+
 function App() {
-  const [code, setCode] = useState(() => localStorage.getItem(storageKey) || defaultCode);
+  const [code, setCode] = useState(() => migrateStoredCode(localStorage.getItem(storageKey) || defaultCode));
   const [running, setRunning] = useState(false);
   const [building, setBuilding] = useState(false);
   const [status, setStatus] = useState("尚未编译");
   const [stderr, setStderr] = useState("");
+  const [examples, setExamples] = useState<Example[]>([]);
+  const [selectedExampleId, setSelectedExampleId] = useState("");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<FpvRenderer | null>(null);
   const moduleRef = useRef<FpvModule | null>(null);
@@ -88,6 +103,18 @@ function App() {
   useEffect(() => {
     localStorage.setItem(storageKey, code);
   }, [code]);
+
+  useEffect(() => {
+    fetch("/api/examples")
+      .then((response) => response.json())
+      .then((payload: { examples: Example[] }) => {
+        setExamples(payload.examples);
+        setSelectedExampleId(payload.examples[0]?.id || "");
+      })
+      .catch((error) => {
+        setStatus(`示例加载失败: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  }, []);
 
   useEffect(() => {
     runningRef.current = running;
@@ -101,7 +128,7 @@ function App() {
 
     const renderer = new FpvRenderer(canvas);
     rendererRef.current = renderer;
-    renderer.clearBackground();
+    renderer.drawBackground();
 
     let frameId = 0;
     let last = performance.now();
@@ -116,14 +143,14 @@ function App() {
           if (runningRef.current) {
             activeModule._fpv_tick(dt);
           }
-          activeModule._fpv_draw();
+          renderModuleFrame(activeModule);
         } catch (error) {
           setRunning(false);
           setStderr(error instanceof Error ? error.message : String(error));
           setStatus("运行时错误");
         }
       } else {
-        renderer.clearBackground();
+        renderer.drawBackground();
       }
 
       frameId = requestAnimationFrame(frame);
@@ -153,10 +180,18 @@ function App() {
 
   const fpvApi = useMemo(() => ({
     setCamera: (x: number, y: number) => rendererRef.current?.setCamera(x, y),
-    clearBackground: () => rendererRef.current?.clearBackground(),
+    drawBackground: () => rendererRef.current?.drawBackground(),
     drawDrone: (x: number, y: number, angleRad: number) => rendererRef.current?.drawDrone(x, y, angleRad),
-    drawVector: (x: number, y: number, vx: number, vy: number) => rendererRef.current?.drawVector(x, y, vx, vy)
+    drawVector: (x: number, y: number, vx: number, vy: number) => rendererRef.current?.drawVector(x, y, vx, vy),
+    appendHudText: (text: string) => rendererRef.current?.appendHudText(text)
   }), []);
+
+  const renderModuleFrame = useCallback((activeModule: FpvModule) => {
+    const renderer = rendererRef.current;
+    renderer?.beginDraw();
+    activeModule._fpv_draw();
+    renderer?.endDraw();
+  }, []);
 
   const runBuild = useCallback(async () => {
     setBuilding(true);
@@ -188,7 +223,7 @@ function App() {
 
       moduleRef.current = nextModule;
       nextModule._fpv_reset();
-      nextModule._fpv_draw();
+      renderModuleFrame(nextModule);
       setRunning(true);
       setStatus(`运行中: ${build.buildId.slice(0, 8)}`);
     } catch (error) {
@@ -197,17 +232,27 @@ function App() {
     } finally {
       setBuilding(false);
     }
-  }, [code, fpvApi]);
+  }, [code, fpvApi, renderModuleFrame]);
 
   const resetSimulation = useCallback(() => {
     const activeModule = moduleRef.current;
     if (!activeModule) {
-      rendererRef.current?.clearBackground();
+      rendererRef.current?.drawBackground();
       return;
     }
     activeModule._fpv_reset();
-    activeModule._fpv_draw();
-  }, []);
+    renderModuleFrame(activeModule);
+  }, [renderModuleFrame]);
+
+  const loadSelectedExample = useCallback(() => {
+    const selected = examples.find((example) => example.id === selectedExampleId);
+    if (!selected) {
+      return;
+    }
+    setCode(selected.code);
+    setStderr("");
+    setStatus(`已加载示例: ${selected.title}`);
+  }, [examples, selectedExampleId]);
 
   return (
     <main className="app-shell">
@@ -238,6 +283,19 @@ function App() {
         <footer className="editor-actions">
           <button className="primary-button" type="button" onClick={runBuild} disabled={building}>
             {building ? "编译中" : "运行"}
+          </button>
+          <select
+            className="example-select"
+            value={selectedExampleId}
+            onChange={(event) => setSelectedExampleId(event.target.value)}
+            disabled={examples.length === 0}
+          >
+            {examples.map((example) => (
+              <option key={example.id} value={example.id}>{example.title}</option>
+            ))}
+          </select>
+          <button type="button" onClick={loadSelectedExample} disabled={!selectedExampleId}>
+            加载示例
           </button>
           <div className="build-status">{status}</div>
         </footer>

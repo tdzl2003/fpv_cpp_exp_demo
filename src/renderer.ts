@@ -11,6 +11,7 @@ export class FpvRenderer {
   private canvasWidth = 1;
   private canvasHeight = 1;
   private camera: Point = { x: 0, y: 0 };
+  private hudText = "";
   private readonly resizeObserver: ResizeObserver;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -33,7 +34,15 @@ export class FpvRenderer {
     this.camera = { x, y };
   }
 
-  clearBackground() {
+  beginDraw() {
+    this.hudText = "";
+  }
+
+  endDraw() {
+    this.drawHud();
+  }
+
+  drawBackground() {
     this.resize();
     const ctx = this.ctx;
     const center = this.center();
@@ -113,6 +122,10 @@ export class FpvRenderer {
     ctx.restore();
   }
 
+  appendHudText(text: string) {
+    this.hudText += text;
+  }
+
   private resize() {
     const rect = this.canvas.getBoundingClientRect();
     const scale = window.devicePixelRatio || 1;
@@ -190,5 +203,35 @@ export class FpvRenderer {
 
   private mod(value: number, divisor: number) {
     return ((value % divisor) + divisor) % divisor;
+  }
+
+  private drawHud() {
+    const lines = this.hudText.replace(/\r\n/g, "\n").split("\n").filter((line, index, lines) => {
+      return line.length > 0 || index < lines.length - 1;
+    });
+    if (lines.length === 0) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const paddingX = 12;
+    const paddingY = 10;
+    const lineHeight = 18;
+    ctx.save();
+    ctx.font = "600 13px Consolas, 'Cascadia Mono', monospace";
+    const width = Math.min(
+      this.canvasWidth - 24,
+      Math.max(120, ...lines.map((line) => ctx.measureText(line).width)) + paddingX * 2
+    );
+    const height = lines.length * lineHeight + paddingY * 2;
+    ctx.fillStyle = "rgba(2, 12, 8, 0.58)";
+    this.fillRoundRect(14, 14, width, height, 6);
+    ctx.fillStyle = "#7cff9b";
+    ctx.shadowColor = "rgba(124, 255, 155, 0.45)";
+    ctx.shadowBlur = 8;
+    lines.forEach((line, index) => {
+      ctx.fillText(line, 14 + paddingX, 14 + paddingY + 13 + index * lineHeight);
+    });
+    ctx.restore();
   }
 }

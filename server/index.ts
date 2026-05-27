@@ -2,7 +2,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -13,52 +13,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const buildsDir = path.join(rootDir, "builds");
 const cacheDir = path.join(rootDir, ".cache", "fpv-builds");
+const includeDir = path.join(rootDir, "include");
+const examplesDir = path.join(rootDir, "examples");
 const port = Number(process.env.PORT || 3001);
 const maxCodeBytes = 64 * 1024;
-const compileTimeoutMs = 10_000;
+const compileTimeoutMs = 30_000;
 
 type BuildResponse =
   | { buildId: string; jsUrl: string; wasmUrl: string }
   | { error: string; stderr: string };
-
-const fpvHeader = String.raw`
-#pragma once
-#include <emscripten/emscripten.h>
-
-extern "C" {
-EM_JS(void, fpv_js_set_camera, (double x, double y), {
-  Module.fpvApi.setCamera(x, y);
-});
-
-EM_JS(void, fpv_js_clear_background, (), {
-  Module.fpvApi.clearBackground();
-});
-
-EM_JS(void, fpv_js_draw_drone, (double x, double y, double angleRad), {
-  Module.fpvApi.drawDrone(x, y, angleRad);
-});
-
-EM_JS(void, fpv_js_draw_vector, (double x, double y, double vx, double vy), {
-  Module.fpvApi.drawVector(x, y, vx, vy);
-});
-}
-
-inline void setCamera(double x, double y) {
-  fpv_js_set_camera(x, y);
-}
-
-inline void clearBackground() {
-  fpv_js_clear_background();
-}
-
-inline void drawDrone(double x, double y, double angleRad) {
-  fpv_js_draw_drone(x, y, angleRad);
-}
-
-inline void drawVector(double x, double y, double vx, double vy) {
-  fpv_js_draw_vector(x, y, vx, vy);
-}
-`;
 
 function makeSource(userCode: string) {
   return String.raw`
@@ -153,7 +116,7 @@ async function buildUserCode(code: string): Promise<BuildResponse> {
   const outDir = path.join(buildsDir, buildId);
   await mkdir(workDir, { recursive: true });
   await mkdir(outDir, { recursive: true });
-  await writeFile(path.join(workDir, "fpv_api.h"), fpvHeader, "utf8");
+  await copyFile(path.join(includeDir, "fpv_api.h"), path.join(workDir, "fpv_api.h"));
   await writeFile(path.join(workDir, "user_code.cpp"), makeSource(code), "utf8");
 
   const outJs = path.join(outDir, "module.js");
@@ -167,7 +130,7 @@ async function buildUserCode(code: string): Promise<BuildResponse> {
     "-sENVIRONMENT=web",
     "-sALLOW_MEMORY_GROWTH=1",
     "-sEXPORTED_FUNCTIONS=['_fpv_reset','_fpv_tick','_fpv_draw']",
-    "-sEXPORTED_RUNTIME_METHODS=[]",
+    "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString']",
     "-o",
     outJs
   ];
@@ -192,6 +155,22 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "96kb" }));
 app.use("/builds", express.static(buildsDir));
+
+app.get("/api/examples", async (_req, res) => {
+  const files = (await readdir(examplesDir, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".cpp"))
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
+
+  const examples = await Promise.all(files.map(async (fileName) => {
+    const content = await readFile(path.join(examplesDir, fileName), "utf8");
+    const title = content.match(/^\s*\/\/\s*@title\s+(.+)$/m)?.[1]?.trim()
+      || fileName.replace(/\.cpp$/, "");
+    return { id: fileName, title, code: content };
+  }));
+
+  res.json({ examples });
+});
 
 app.post("/api/build", async (req, res) => {
   const code = typeof req.body?.code === "string" ? req.body.code : "";

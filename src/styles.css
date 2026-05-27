@@ -28,6 +28,17 @@ button {
   cursor: pointer;
 }
 
+select {
+  height: 36px;
+  min-width: 140px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: #111c27;
+  color: #f8fafc;
+  padding: 0 10px;
+  font: inherit;
+}
+
 button:hover:not(:disabled) {
   background: #263545;
 }
@@ -88,6 +99,10 @@ button:disabled {
   padding: 12px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   background: #0d141b;
+}
+
+.example-select {
+  max-width: 180px;
 }
 
 .primary-button {
